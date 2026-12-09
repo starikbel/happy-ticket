@@ -87,6 +87,7 @@
   #spinBtn:active:not(:disabled){transform:translate(-50%,-50%) scale(.96)}
   #spinBtn:disabled{opacity:.75;cursor:wait;filter:saturate(.7)}
   #spinBtn .spin-emoji{display:block;font-size:1.35em;line-height:1;margin-bottom:2px}
+  #spinBtn.locked{cursor:not-allowed;filter:saturate(.9) brightness(.98);opacity:1}
 
   .controls{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:22px}
   .ctl-btn{
@@ -181,7 +182,7 @@
 
 <div class="wrap">
   <header>
-    <div class="badge">🎡 Колесо фортуны • для урока</div>
+    <div class="badge">🎡 Колесо фортуны</div>
     <h1><span class="ticket-emoji">🎟️</span> Счастливый<br>билет</h1>
     <p class="subtitle">Крути колесо — и золотой ящик выберет тебе задание. <b>9 билетов</b>, один из них — <b>иммунитет</b>! 🛡️</p>
     <p class="hint">Нажми «КРУТИТЬ» или пробел • Наведи курсор на сегмент — там подсказка</p>
@@ -211,7 +212,6 @@
   <div class="controls">
     <button class="ctl-btn" id="soundBtn">🔊 Звук: вкл</button>
     <button class="ctl-btn" id="fsBtn">⛶ На весь экран</button>
-    <button class="ctl-btn" id="resetBtn">↺ Сбросить историю</button>
   </div>
 
   <div class="history-box">
@@ -222,7 +222,7 @@
     <div class="chips" id="chips"><span class="empty">Пока пусто — крути первый раз! ✨</span></div>
   </div>
 
-  <footer>Сделано для весёлого урока • Удачи! 🍀</footer>
+  <footer>Удачи! 🍀</footer>
 </div>
 
 <!-- GOLDEN BOX -->
@@ -279,7 +279,7 @@ const boxWrap = document.getElementById('boxWrap');
 const openBtn = document.getElementById('openBtn');
 const ticketCard = document.getElementById('ticketCard');
 
-let rotation = 0, spinning = false, soundOn = true, history = [], currentWin = null;
+let rotation = 0, spinning = false, soundOn = true, history = [], currentWin = null, used = false;
 let audioCtx = null;
 
 function polar(cx, cy, r, angleDegFromTop){
@@ -367,35 +367,49 @@ for(let i=0;i<90;i++){
   starsBox.appendChild(s);
 }
 
-// Audio
+// Audio — мягкие, приглушённые звуки
 function ensureAudio(){
   if(!audioCtx){ try{ audioCtx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
   if(audioCtx && audioCtx.state==='suspended') audioCtx.resume();
 }
-function playTick(){
+// универсальный мягкий тон: плавная атака, плавное затухание, низкий уровень
+function softTone(freq, dur, gain, opts){
   if(!soundOn || !audioCtx) return;
-  const o=audioCtx.createOscillator(), g=audioCtx.createGain();
-  o.type='square'; o.frequency.value=900+Math.random()*200;
-  g.gain.setValueAtTime(.06, audioCtx.currentTime);
-  g.gain.exponentialRampToValueAtTime(.001, audioCtx.currentTime+.05);
-  o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime+.06);
+  opts = opts || {};
+  const type = opts.type || 'sine';
+  const delay = opts.delay || 0;
+  const slideTo = opts.slideTo || null;
+  const t0 = audioCtx.currentTime + delay;
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain(), lp = audioCtx.createBiquadFilter();
+  lp.type = 'lowpass'; lp.frequency.value = opts.cutoff || 1800; lp.Q.value = 0.4;
+  o.type = type; o.frequency.setValueAtTime(freq, t0);
+  if(slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur*0.9);
+  const attack = Math.min(0.06, dur*0.35);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(gain, t0 + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(lp); lp.connect(g); g.connect(audioCtx.destination);
+  o.start(t0); o.stop(t0 + dur + 0.05);
+}
+let lastTickAt = 0;
+function playTick(){
+  const now = performance.now();
+  if(now - lastTickAt < 70) return;           // не строчим пулемётом
+  lastTickAt = now;
+  softTone(520 + Math.random()*70, 0.13, 0.028, {type:'sine', cutoff:1200});
 }
 function playFanfare(){
-  if(!soundOn || !audioCtx) return;
-  [523,659,784,1047,1319].forEach((f,i)=>{
-    const o=audioCtx.createOscillator(), g=audioCtx.createGain();
-    o.type='triangle'; o.frequency.value=f;
-    const t=audioCtx.currentTime+i*.09;
-    g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(.18,t+.02); g.gain.exponentialRampToValueAtTime(.001,t+.45);
-    o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t+.5);
-  });
+  // тёплое арпеджио вместо резких фанфар
+  const notes = [392.00, 523.25, 659.25, 783.99]; // G4 C5 E5 G5
+  notes.forEach((f,i)=> softTone(f, 1.0, 0.05, {type:'sine', delay: i*0.13, cutoff:2200}));
+  softTone(261.63, 1.4, 0.035, {type:'sine', delay: 0.02, cutoff:900});   // мягкая подложка C4
+  softTone(196.00, 1.2, 0.028, {type:'sine', delay: 0.28, cutoff:700});   // низ G3
 }
 function playPop(){
-  if(!soundOn || !audioCtx) return;
-  const o=audioCtx.createOscillator(), g=audioCtx.createGain();
-  o.type='sine'; o.frequency.setValueAtTime(400,audioCtx.currentTime); o.frequency.exponentialRampToValueAtTime(900,audioCtx.currentTime+.12);
-  g.gain.setValueAtTime(.12,audioCtx.currentTime); g.gain.exponentialRampToValueAtTime(.001,audioCtx.currentTime+.18);
-  o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime+.2);
+  softTone(430, 0.28, 0.055, {type:'sine', slideTo: 720, cutoff:1600});
+}
+function playSparkle(){
+  [1046.5, 1318.5, 1568.0].forEach((f,i)=> softTone(f, 0.5, 0.022, {type:'sine', delay:i*0.07, cutoff:3000}));
 }
 
 // Confetti
@@ -432,7 +446,7 @@ function confettiLoop(){
 // Spin logic
 function easeOutQuint(p){ return 1 - Math.pow(1-p,5); }
 function spin(){
-  if(spinning) return;
+  if(spinning || used) return;
   ensureAudio(); spinning=true;
   spinBtn.disabled=true;
   spinBtn.innerHTML='<span class="spin-emoji">💫</span>Крутится...';
@@ -456,8 +470,10 @@ function spin(){
     }
     if(p<1){ requestAnimationFrame(frame); }
     else {
-      spinning=false; spinBtn.disabled=false;
-      spinBtn.innerHTML='<span class="spin-emoji">🎡</span>Крутить';
+      spinning=false; used=true;                 // второй раз крутить нельзя
+      spinBtn.disabled=true; spinBtn.classList.add('locked');
+      spinBtn.innerHTML='<span class="spin-emoji">🎁</span>Готово';
+      spinBtn.title='Билет уже выдан — обновите страницу, чтобы начать заново';
       onWin();
     }
   }
@@ -528,6 +544,7 @@ openBtn.addEventListener('click', ()=>{
     boxWrap.appendChild(sp); setTimeout(()=>sp.remove(),1500);
   }
   burstConfetti(innerWidth/2, innerHeight*0.42, 120);
+  playSparkle();
   setTimeout(()=>{
     document.getElementById('goldenBox').style.display='none';
     ticketCard.classList.add('show');
@@ -540,7 +557,7 @@ document.getElementById('closeCard').addEventListener('click', closeOverlay);
 overlay.addEventListener('click', (e)=>{ if(e.target===overlay) closeOverlay(); });
 
 spinBtn.addEventListener('click', spin);
-addEventListener('keydown', (e)=>{ if(e.code==='Space' && !overlay.classList.contains('show')){ e.preventDefault(); spin(); } if(e.code==='Escape') closeOverlay(); });
+addEventListener('keydown', (e)=>{ if(e.code==='Space' && !overlay.classList.contains('show') && !used){ e.preventDefault(); spin(); } if(e.code==='Escape') closeOverlay(); });
 
 document.getElementById('soundBtn').addEventListener('click', function(){
   soundOn=!soundOn; this.textContent = soundOn ? '🔊 Звук: вкл' : '🔇 Звук: выкл';
@@ -550,7 +567,6 @@ document.getElementById('fsBtn').addEventListener('click', ()=>{
   if(document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen?.();
 });
-document.getElementById('resetBtn').addEventListener('click', ()=>{ history=[]; renderHistory(); });
 
 // welcome confetti
 setTimeout(()=>burstConfetti(innerWidth/2, innerHeight*0.25, 70), 600);
